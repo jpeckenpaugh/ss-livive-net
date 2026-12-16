@@ -678,6 +678,56 @@
   // --- Update & Render ---
   let lastTime = performance.now();
 
+  function emitHint(curSpeed) {
+    const lvl = LEVELS[currentLevelIdx];
+    const lookahead = Math.max(130, curSpeed * 0.28);
+    let nextObs = null;
+    let recommendedAction = 'any';
+    let reason = 'clear';
+
+    if (activeBonus !== null) {
+      reason = 'invincible';
+    } else {
+      for (const obs of lvl.obstacles) {
+        if (obs.type === 'flip') continue;
+        if (obs.x + obs.w < playerX - radius) continue;
+        const distPx = Math.max(0, obs.x - playerX);
+        if (distPx <= lookahead) {
+          nextObs = {
+            type: obs.type,
+            distPx: Math.round(distPx),
+            timeMs: Math.round((distPx / Math.max(1, curSpeed)) * 1000)
+          };
+          recommendedAction = obs.type === 'ceil' ? 'hold' : 'release';
+          reason = obs.type === 'ceil' ? 'ceil_ahead' : 'gap_ahead';
+          break;
+        }
+        break;
+      }
+    }
+
+    const hint = {
+      state,
+      level: currentLevelIdx,
+      progress: Number((playerX / lvl.length).toFixed(3)),
+      player: {
+        x: Math.round(playerX),
+        radius: Number(radius.toFixed(1)),
+        isHolding,
+        gravityDir,
+        activeBonus: activeBonus ? activeBonus.type : null
+      },
+      recommendedAction,
+      reason,
+      nextObstacle: nextObs
+    };
+
+    window.__SCALE_SHIFT_HINT__ = hint;
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage({ type: 'scaleshift:hint', detail: hint }, '*');
+    }
+  }
+
   function update(dt) {
     const lvl = LEVELS[currentLevelIdx];
 
@@ -706,7 +756,10 @@
       return;
     }
 
-    if (state !== 'playing') return;
+    if (state !== 'playing') {
+      emitHint(lvl.speed * speedMult);
+      return;
+    }
 
     const targetFlip = gravityDir === -1 ? 1 : 0;
     flipT += (targetFlip - flipT) * Math.min(1, 12 * dt);
@@ -734,6 +787,7 @@
     const curSpeed = lvl.speed * speedMult * dashMult;
     playerX += curSpeed * dt;
     rotation += (curSpeed * dt) / Math.max(radius, 6);
+    emitHint(curSpeed);
 
     trail.push({ x: playerX, r: radius, yOff: playerYOffset, flipT });
     if (trail.length > 18) trail.shift();
